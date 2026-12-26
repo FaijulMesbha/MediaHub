@@ -61,3 +61,6 @@ All of these live outside the repository and are never committed.
 - Linux/Celluloid-specific: playback relies on the Celluloid binary (`/usr/sbin/celluloid` or one found on `PATH`); there is no fallback player.
 - Resume positions are only known for videos mpv has written a `watch_later` file for (position must be at least 1 second).
 - The GUI is Tkinter-based; no web or remote access.
+## License
+
+MIT — see [LICENSE](LICENSE).
