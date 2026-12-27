@@ -309,6 +309,12 @@ def run_gui():
                           background=[("active", "#444444"), ("pressed", "#555555"), ("disabled", "#2a2a2a")],
                           foreground=[("disabled", "#777777")],
                           bordercolor=[("active", "#555555")])
+                style.configure("Icon.TButton", background="#333333", foreground=TEXT,
+                                bordercolor=BORDER, relief="flat", padding=(2, 2), font=("Sans", 9))
+                style.map("Icon.TButton",
+                          background=[("active", "#444444"), ("pressed", "#555555"), ("disabled", "#2a2a2a")],
+                          foreground=[("disabled", "#777777")],
+                          bordercolor=[("active", "#555555")])
                 style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
                                 foreground=TEXT, rowheight=28, borderwidth=0,
                                 bordercolor=BORDER, font=("Sans", 10))
@@ -601,11 +607,11 @@ def run_gui():
                                       font=meta_font, anchor="w")
                 right = tk.Frame(card, bg=CARD_BG)
                 right.pack(side="right", padx=8, pady=2)
-                ttk.Button(right, text="▶ Resume", style="Continue.TButton",
+                ttk.Button(right, text="▶", style="Continue.TButton", width=10,
                            command=lambda p=path: self.play_path(p, False)).pack(side="left")
-                ttk.Button(right, text="From start", style="Compact.TButton",
+                ttk.Button(right, text="⏮", style="Icon.TButton", width=2,
                            command=lambda p=path: self.play_path(p, True)).pack(side="left", padx=(6, 0))
-                ttk.Button(right, text="✕", style="Compact.TButton",
+                ttk.Button(right, text="✕", style="Icon.TButton", width=2,
                            command=lambda p=path, wf=watch_file_path(path): self._dismiss_card(p, wf)).pack(
                     side="left", padx=(6, 0))
                 self._card_rows.append({"card": card, "title_label": title_label,
