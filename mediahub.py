@@ -95,9 +95,13 @@ def watch_hash(path):
     return hashlib.md5(os.fsencode(path)).hexdigest().upper()
 
 
-def read_watch_start(path, watch_dir=None):
+def watch_file_path(path, watch_dir=None):
     watch_dir = watch_dir or WATCH_LATER
-    hp = os.path.join(watch_dir, watch_hash(path))
+    return os.path.join(watch_dir, watch_hash(path))
+
+
+def read_watch_start(path, watch_dir=None):
+    hp = watch_file_path(path, watch_dir)
     try:
         with open(hp, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -113,9 +117,8 @@ def read_watch_start(path, watch_dir=None):
 
 
 def watch_file_mtime(path, watch_dir=None):
-    watch_dir = watch_dir or WATCH_LATER
     try:
-        return os.path.getmtime(os.path.join(watch_dir, watch_hash(path)))
+        return os.path.getmtime(watch_file_path(path, watch_dir))
     except OSError:
         return 0.0
 
@@ -230,6 +233,7 @@ def run_selftest():
 
 def run_gui():
     import tkinter as tk
+    import tkinter.font as tkfont
     from tkinter import ttk, filedialog, messagebox
 
     BG = "#1e1e1e"
@@ -266,6 +270,7 @@ def run_gui():
             self._scanning = False
             self._scan_queue = queue.Queue()
             self._watch_sig = None
+            self._card_rows = []
             self.search_var = tk.StringVar(value="")
             self.loc_var = tk.StringVar(value=ALL_LOCATIONS)
             self.status_var = tk.StringVar(value="")
@@ -293,11 +298,17 @@ def run_gui():
                           foreground=[("disabled", "#777777")],
                           bordercolor=[("active", "#555555")])
                 style.configure("Continue.TButton", background=ACCENT, foreground="#ffffff",
-                                bordercolor=ACCENT, font=("Sans", 10, "bold"), padding=(14, 6))
+                                bordercolor=ACCENT, font=("Sans", 9, "bold"), padding=(8, 2))
                 style.map("Continue.TButton",
                           background=[("active", "#4a90e2"), ("pressed", "#2b6cb8"), ("disabled", "#333333")],
                           foreground=[("disabled", "#777777")],
                           bordercolor=[("active", "#4a90e2"), ("disabled", BORDER)])
+                style.configure("Compact.TButton", background="#333333", foreground=TEXT,
+                                bordercolor=BORDER, relief="flat", padding=(6, 2), font=("Sans", 8))
+                style.map("Compact.TButton",
+                          background=[("active", "#444444"), ("pressed", "#555555"), ("disabled", "#2a2a2a")],
+                          foreground=[("disabled", "#777777")],
+                          bordercolor=[("active", "#555555")])
                 style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
                                 foreground=TEXT, rowheight=28, borderwidth=0,
                                 bordercolor=BORDER, font=("Sans", 10))
@@ -333,8 +344,26 @@ def run_gui():
             except tk.TclError:
                 pass
 
-            # Continue-watching cards container (one card per folder with a video in progress)
-            self.cards_frame = tk.Frame(self, bg=BG)
+            # Continue-watching cards holder: scrollable canvas + inner frame, capped at 5 rows
+            self.cards_holder = tk.Frame(self, bg=BG)
+            self.cards_canvas = tk.Canvas(self.cards_holder, bg=BG, highlightthickness=0)
+            self.cards_frame = tk.Frame(self.cards_canvas, bg=BG)
+            self._cards_window = self.cards_canvas.create_window((0, 0), window=self.cards_frame, anchor="nw")
+            self.cards_scrollbar = ttk.Scrollbar(self.cards_holder, orient="vertical",
+                                                style="Vertical.TScrollbar",
+                                                command=self.cards_canvas.yview)
+            self.cards_canvas.configure(yscrollcommand=self.cards_scrollbar.set)
+            self.cards_canvas.grid(row=0, column=0, sticky="nsew")
+            self.cards_scrollbar.grid(row=0, column=1, sticky="ns")
+            self.cards_holder.columnconfigure(0, weight=1)
+            self.cards_frame.bind("<Configure>", lambda e: self.cards_canvas.configure(scrollregion=self.cards_canvas.bbox("all")))
+            self.cards_canvas.bind("<Configure>", lambda e: (
+                self.cards_canvas.itemconfigure(self._cards_window, width=e.width),
+                self._fit_cards()))
+            self.cards_holder.bind("<Enter>", lambda e: self._bind_card_wheel())
+            self.cards_holder.bind("<Leave>", lambda e: self._unbind_card_wheel())
+            self.cards_canvas.bind("<Enter>", lambda e: self._bind_card_wheel())
+            self.cards_canvas.bind("<Leave>", lambda e: self._unbind_card_wheel())
 
             bar = ttk.Frame(self, padding=(12, 8, 12, 4))
             bar.pack(fill="x")
@@ -541,36 +570,116 @@ def run_gui():
         def _update_continue(self):
             for w in self.cards_frame.winfo_children():
                 w.destroy()
+            self._card_rows = []
             active = self._active_cards() if self.videos else []
             if not active:
-                self.cards_frame.pack_forget()
+                self.cards_holder.pack_forget()
                 return
+            title_font = ("Sans", 9, "bold")
+            meta_font = ("Sans", 8)
+            title_measure = tkfont.Font(font=title_font)
+            meta_measure = tkfont.Font(font=meta_font)
             for group, (mtime, path) in active:
                 v = self.by_path.get(path)
                 if not v:
                     continue
                 pos = self.positions.get(path)
                 where = f"resume at {fmt_time(pos)}" if pos else "not started"
-                folder_name = os.path.basename(group.rstrip(os.sep)) or group
+                size_text = human_size(v["size"])
                 card = tk.Frame(self.cards_frame, bg=CARD_BG,
                                 highlightbackground=ACCENT, highlightthickness=1)
-                card.pack(fill="x", pady=(0, 6))
+                card.pack(fill="x", pady=(0, 3))
                 left = tk.Frame(card, bg=CARD_BG)
-                left.pack(side="left", fill="x", expand=True, padx=12, pady=7)
-                tk.Label(left, text=f"CONTINUE WATCHING  •  {folder_name}", fg="#8ab4f8",
-                         bg=CARD_BG, font=("Sans", 8, "bold")).pack(anchor="w")
-                tk.Label(left, text=v["name"], fg=TEXT, bg=CARD_BG,
-                         font=("Sans", 10, "bold"), anchor="w", justify="left",
-                         wraplength=700).pack(anchor="w", pady=(1, 0))
-                tk.Label(left, text=f"{where}  •  {human_size(v['size'])}", fg=MUTED,
-                         bg=CARD_BG, font=("Sans", 9), anchor="w").pack(anchor="w", pady=(2, 0))
+                left.pack(side="left", fill="x", expand=True, padx=8, pady=2)
+                title_label = tk.Label(left, text=v["name"], fg=TEXT, bg=CARD_BG,
+                                       font=title_font, anchor="w")
+                title_label.pack(side="left")
+                resume_label = tk.Label(left, text=where, fg=MUTED, bg=CARD_BG,
+                                        font=meta_font, anchor="w")
+                resume_label.pack(side="left", padx=(10, 0))
+                size_label = tk.Label(left, text=size_text, fg=MUTED, bg=CARD_BG,
+                                      font=meta_font, anchor="w")
                 right = tk.Frame(card, bg=CARD_BG)
-                right.pack(side="right", padx=10, pady=8)
+                right.pack(side="right", padx=8, pady=2)
                 ttk.Button(right, text="▶ Resume", style="Continue.TButton",
                            command=lambda p=path: self.play_path(p, False)).pack(side="left")
-                ttk.Button(right, text="From start",
+                ttk.Button(right, text="From start", style="Compact.TButton",
                            command=lambda p=path: self.play_path(p, True)).pack(side="left", padx=(6, 0))
-            self.cards_frame.pack(fill="x", padx=12, pady=(10, 4), before=self.toolbar)
+                ttk.Button(right, text="✕", style="Compact.TButton",
+                           command=lambda p=path, wf=watch_file_path(path): self._dismiss_card(p, wf)).pack(
+                    side="left", padx=(6, 0))
+                self._card_rows.append({"card": card, "title_label": title_label,
+                                        "resume_label": resume_label, "size_label": size_label,
+                                        "right": right, "title_measure": title_measure,
+                                        "meta_measure": meta_measure})
+            self.cards_holder.pack(fill="x", padx=12, pady=(10, 4), before=self.toolbar)
+            n = len(self._card_rows)
+            if n > 5:
+                self.cards_scrollbar.grid()
+            else:
+                self.cards_scrollbar.grid_remove()
+            self.cards_frame.update_idletasks()
+            row_h = (self._card_rows[0]["card"].winfo_reqheight() + 3) if self._card_rows else 0
+            self.cards_canvas.configure(height=row_h * min(n, 5))
+            self.cards_holder.update_idletasks()
+            self._fit_cards()
+
+        def _bind_card_wheel(self):
+            self.bind_all("<Button-4>", self._card_wheel_up)
+            self.bind_all("<Button-5>", self._card_wheel_down)
+            self.bind_all("<MouseWheel>", self._card_wheel_mouse)
+
+        def _unbind_card_wheel(self):
+            for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+                self.unbind_all(seq)
+
+        def _card_wheel_up(self, event):
+            if event.delta > 0:
+                self.cards_canvas.yview_scroll(-1, "units")
+
+        def _card_wheel_down(self, event):
+            if event.delta < 0:
+                self.cards_canvas.yview_scroll(1, "units")
+
+        def _card_wheel_mouse(self, event):
+            if event.delta > 0:
+                self.cards_canvas.yview_scroll(-1, "units")
+            elif event.delta < 0:
+                self.cards_canvas.yview_scroll(1, "units")
+
+        def _fit_cards(self):
+            for row in getattr(self, "_card_rows", []):
+                try:
+                    available = self.cards_canvas.winfo_width()
+                except tk.TclError:
+                    available = 0
+                if available <= 1:
+                    available = self.winfo_width() - 24
+                if available <= 1:
+                    return
+                right_w = row["right"].winfo_reqwidth() + 16
+                left_avail = available - right_w - 16
+                title_w = row["title_measure"].measure(row["title_label"].cget("text"))
+                resume_w = row["meta_measure"].measure(row["resume_label"].cget("text"))
+                size_w = row["meta_measure"].measure(row["size_label"].cget("text"))
+                needed = title_w + resume_w + size_w + 20
+                if needed > left_avail:
+                    row["size_label"].pack_forget()
+                else:
+                    row["size_label"].pack(side="left", padx=(10, 0))
+
+        def _dismiss_card(self, path, watch_file):
+            try:
+                os.remove(watch_file)
+            except OSError:
+                pass
+            self.positions.pop(path, None)
+            recent = [p for p in (self.state.get("recent") or []) if p != path]
+            self.state["recent"] = recent
+            if self.state.get("last") == path:
+                self.state["last"] = ""
+            save_state(self.state)
+            self._update_continue()
 
         # ---------- tree ----------
         def _selected_node(self):
